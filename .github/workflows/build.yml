@@ -1,0 +1,477 @@
+name: MacroFlow APK
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install SDK
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Generate project
+        run: |
+          cat > settings.gradle <<'ENDFILE'
+          pluginManagement {
+           repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+           repositories { google(); mavenCentral() }
+          }
+          rootProject.name="MacroFlow"
+          include ':app'
+          ENDFILE
+          cat > build.gradle <<'ENDFILE'
+          plugins {
+           id 'com.android.application' version '8.7.3' apply false
+          }
+          ENDFILE
+          cat > gradle.properties <<'ENDFILE'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx3g
+          ENDFILE
+          mkdir -p app
+          cat > app/build.gradle <<'ENDFILE'
+          plugins { id 'com.android.application' }
+          android {
+           namespace 'com.macroflow.app'
+           compileSdk 35
+           defaultConfig {
+           applicationId "com.macroflow.app"
+           minSdk 26
+           targetSdk 34
+           versionCode 1
+           versionName "1.0"
+           }
+           buildFeatures { aidl true }
+           compileOptions {
+           sourceCompatibility JavaVersion.VERSION_17
+           targetCompatibility JavaVersion.VERSION_17
+           }
+          }
+          dependencies {
+           implementation 'dev.rikka.shizuku:api:13.1.5'
+           implementation 'dev.rikka.shizuku:provider:13.1.5'
+          }
+          ENDFILE
+          mkdir -p app/src/main/aidl/com/macroflow/app
+          cat > app/src/main/aidl/com/macroflow/app/IInput.aidl <<'ENDFILE'
+          package com.macroflow.app;
+          interface IInput {
+           boolean perform(String line) = 1;
+           void destroy() = 16777114;
+          }
+          ENDFILE
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'ENDFILE'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+          <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+          <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+          <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+          <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+          <uses-permission android:name="moe.shizuku.manager.permission.API_V23"/>
+          <application android:theme="@android:style/Theme.Material.NoActionBar" android:label="MacroFlow" android:allowBackup="false" android:icon="@android:drawable/ic_media_play">
+          <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true"/>
+          <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="com.macroflow.app.shizuku" android:exported="true" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
+          <activity android:name=".MainActivity" android:exported="true" android:configChanges="orientation|screenSize|keyboardHidden">
+          <intent-filter>
+          <action android:name="android.intent.action.MAIN"/>
+          <category android:name="android.intent.category.LAUNCHER"/>
+          </intent-filter>
+          </activity>
+          <service android:name=".MacroService" android:exported="false" android:foregroundServiceType="specialUse">
+          <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User controlled macro overlay"/>
+          </service>
+          </application>
+          </manifest>
+          ENDFILE
+          mkdir -p app/src/main/java/com/macroflow/app
+          cat > app/src/main/java/com/macroflow/app/MainActivity.java <<'ENDFILE'
+          package com.macroflow.app;
+          import android.app.*;
+          import android.content.*;
+          import android.content.pm.*;
+          import android.graphics.*;
+          import android.graphics.drawable.*;
+          import android.os.*;
+          import android.provider.Settings;
+          import android.net.Uri;
+          import android.view.*;
+          import android.widget.*;
+          import org.json.*;
+          import java.util.*;
+          import rikka.shizuku.Shizuku;
+          
+          public class MainActivity extends Activity{
+          LinearLayout l;
+          SharedPreferences p;
+          JSONArray a;
+          int dark=0xff181b29,purple=0xff7939ed;
+          void ui(){
+          ScrollView s=new ScrollView(this);
+          s.setBackgroundColor(0xff0c0d15);
+          l=new LinearLayout(this);
+          l.setOrientation(1);
+          l.setPadding(35,50,35,60);
+          s.addView(l);
+          setContentView(s);
+          }
+          void t(String x,int z){
+          TextView v=new TextView(this);
+          v.setText(x);v.setTextSize(z);
+          v.setTextColor(-1);
+          v.setPadding(5,24,5,12);
+          l.addView(v);
+          }
+          Button b(String x,Runnable r){
+          Button v=new Button(this);
+          v.setText(x);v.setTextColor(-1);
+          v.setAllCaps(false);
+          GradientDrawable g=new GradientDrawable();
+          g.setColor(purple);g.setCornerRadius(26);
+          v.setBackground(g);
+          v.setOnClickListener(q->r.run());
+          LinearLayout.LayoutParams m=new LinearLayout.LayoutParams(-1,-2);
+          m.topMargin=16;
+          l.addView(v,m);return v;
+          }
+          EditText e(String x,String y){
+          t(x,14);
+          EditText v=new EditText(this);
+          v.setText(y);v.setTextColor(-1);
+          v.setBackgroundColor(dark);
+          v.setPadding(24,24,24,24);
+          l.addView(v);return v;
+          }
+          Spinner sp(String[] x){
+          Spinner s=new Spinner(this);
+          s.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,x));
+          l.addView(s);return s;
+          }
+          String val(EditText e){return e.getText().toString().trim();}
+          int n(EditText e,int d,int min,int max){
+          try{return Math.max(min,Math.min(max,Integer.parseInt(val(e))));}
+          catch(Exception x){return d;}
+          }
+          void msg(String s){Toast.makeText(this,s,0).show();}
+          boolean ready(){
+          try{return Shizuku.pingBinder()&&Shizuku.checkSelfPermission()==0;}
+          catch(Exception e){return false;}
+          }
+          public void onCreate(Bundle s){
+          super.onCreate(s);
+          p=getSharedPreferences("data",0);
+          home();
+          }
+          void save(){
+          p.edit().putString("a",a.toString()).apply();
+          Intent i=new Intent(this,MacroService.class);
+          boolean on=false;
+          for(int j=0;j<a.length();j++)
+          if(a.optJSONObject(j).optBoolean("on"))on=true;
+          if(!on){stopService(i);return;}
+          if(ready()&&Settings.canDrawOverlays(this))startForegroundService(i);
+          else msg("Проверь разрешения");
+          }
+          void home(){
+          ui();
+          try{a=new JSONArray(p.getString("a","[]"));}
+          catch(Exception e){a=new JSONArray();}
+          t("◈ MacroFlow",32);
+          t(ready()?"● Shizuku подключён":"○ Проверь Shizuku",16);
+          b("Подключить Shizuku",()->{
+          try{Shizuku.requestPermission(1);}
+          catch(Exception e){msg("Запусти Shizuku");}
+          });
+          b("Разрешить поверх приложений",()->startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()))));
+          b("Обновить состояние",()->home());
+          t("Мои макросы",24);
+          for(int i=0;i<a.length();i++){
+          int j=i;JSONObject o=a.optJSONObject(i);
+          Switch w=new Switch(this);
+          w.setText(o.optString("name"));
+          w.setTextColor(-1);w.setTextSize(19);
+          w.setPadding(10,30,10,15);
+          w.setChecked(o.optBoolean("on"));
+          l.addView(w);
+          w.setOnCheckedChangeListener((v,c)->{
+          try{o.put("on",c);save();}catch(Exception ex){}
+          });
+          b("Изменить",()->edit(j));
+          b("Удалить",()->{a.remove(j);save();home();}).setBackgroundColor(0xffa63350);
+          }
+          b("＋ Создать макрос",()->edit(-1));
+          b("Показать кнопки",()->save());
+          b("Отключить все",()->{
+          try{for(int i=0;i<a.length();i++)a.getJSONObject(i).put("on",false);}catch(Exception e){}
+          save();home();
+          }).setBackgroundColor(0xffad3047);
+          }
+          void add(EditText v,String x){
+          String y=val(v);
+          v.setText(y.isEmpty()?x:y+"\n"+x);
+          msg("Добавлено: "+x);
+          }
+          void edit(int index){
+          ui();
+          JSONObject o=index<0?new JSONObject():a.optJSONObject(index);
+          t("Редактор макроса",26);
+          EditText name=e("Название",o.optString("name","Макрос"));
+          EditText label=e("Текст кружка",o.optString("label","M1"));
+          t("Режим активации",16);
+          Spinner mode=sp(new String[]{"Удержание","Вкл / выкл","Один раз"});
+          mode.setSelection(o.optInt("mode",1));
+          EditText act=e("Последовательность",o.optString("act",""));
+          act.setMinLines(4);
+          t("Клавиатура",20);
+          ArrayList<String> names=new ArrayList<>();
+          ArrayList<Integer> codes=new ArrayList<>();
+          String[] k={"Space","Shift","Ctrl","Alt","Enter","Tab","Esc","↑","↓","←","→"};
+          int[] c={62,59,113,57,66,61,111,19,20,21,22};
+          for(int i=0;i<k.length;i++){names.add(k[i]);codes.add(c[i]);}
+          for(int i=0;i<26;i++){names.add(""+(char)(65+i));codes.add(29+i);}
+          for(int i=0;i<10;i++){names.add(""+i);codes.add(7+i);}
+          for(int i=1;i<=12;i++){names.add("F"+i);codes.add(130+i);}
+          Spinner key=sp(names.toArray(new String[0]));
+          b("＋ Клавиша",()->add(act,"KEY "+codes.get(key.getSelectedItemPosition())));
+          EditText x=e("X","500"),y=e("Y","500");
+          EditText ms=e("Длительность (мс)","200");
+          b("＋ Касание",()->add(act,"TAP "+n(x,0,0,20000)+" "+n(y,0,0,20000)));
+          b("＋ Клик мыши (эксперимент)",()->add(act,"MOUSE "+n(x,0,0,20000)+" "+n(y,0,0,20000)));
+          b("＋ Задержка",()->add(act,"WAIT "+n(ms,200,0,60000)));
+          b("＋ Долгое касание",()->add(act,"HOLD "+n(x,0,0,20000)+" "+n(y,0,0,20000)+" "+n(ms,200,20,5000)));
+          b("Очистить действия",()->act.setText(""));
+          t("Выполнение",21);
+          EditText interval=e("Интервал, мс",""+o.optInt("interval",150));
+          EditText repeat=e("Повторений (0 — бесконечно)",""+o.optInt("repeat",0));
+          EditText delay=e("Задержка запуска, мс",""+o.optInt("delay",0));
+          EditText timeout=e("Лимит секунд (0 — без лимита)",""+o.optInt("timeout",30));
+          t("Плавающий кружок",21);
+          EditText size=e("Размер 24–150 dp",""+o.optInt("size",60));
+          EditText alpha=e("Непрозрачность 10–100%",""+o.optInt("alpha",85));
+          EditText color=e("Цвет HEX",o.optString("color","#7C3AED"));
+          CheckBox lock=new CheckBox(this);
+          lock.setText("Зафиксировать положение");lock.setTextColor(-1);
+          lock.setChecked(o.optBoolean("lock"));l.addView(lock);
+          b(index<0?"Создать макрос":"Сохранить",()->{
+          try{
+          Color.parseColor(val(color));
+          String z=val(act);
+          if(z.isEmpty()){msg("Добавь действие");return;}
+          for(String line:z.split("\n")){
+          if(!line.trim().matches("(KEY \\d{1,3}|WAIT \\d{1,5}|(TAP|MOUSE) \\d{1,5} \\d{1,5}|HOLD \\d{1,5} \\d{1,5} \\d{1,5})")){
+          msg("Ошибка команды: "+line);return;
+          }}
+          o.put("name",val(name)).put("label",val(label)).put("act",z)
+          .put("mode",mode.getSelectedItemPosition())
+          .put("interval",n(interval,150,20,60000))
+          .put("repeat",n(repeat,0,0,100000))
+          .put("delay",n(delay,0,0,60000))
+          .put("timeout",n(timeout,30,0,86400))
+          .put("size",n(size,60,24,150))
+          .put("alpha",n(alpha,85,10,100))
+          .put("color",val(color)).put("lock",lock.isChecked());
+          if(index<0){
+          o.put("id",UUID.randomUUID().toString()).put("on",true);
+          a.put(o);
+          }
+          save();home();
+          }catch(Exception ex){msg("Проверь цвет и настройки");}
+          });
+          b("Назад",()->home());
+          }
+          }
+          ENDFILE
+          mkdir -p app/src/main/java/com/macroflow/app
+          cat > app/src/main/java/com/macroflow/app/MacroService.java <<'ENDFILE'
+          package com.macroflow.app;
+          import android.app.*;
+          import android.content.*;
+          import android.os.*;
+          import android.view.*;
+          import android.widget.*;
+          import android.graphics.*;
+          import android.graphics.drawable.*;
+          import android.provider.Settings;
+          import java.util.*;
+          import org.json.*;
+          import rikka.shizuku.Shizuku;
+          
+          public class MacroService extends Service{
+          WindowManager wm;
+          volatile IInput api;
+          ArrayList<Bubble> list=new ArrayList<>();
+          Shizuku.UserServiceArgs args;
+          ServiceConnection conn=new ServiceConnection(){
+          public void onServiceConnected(ComponentName n,IBinder b){api=IInput.Stub.asInterface(b);}
+          public void onServiceDisconnected(ComponentName n){api=null;clear();}
+          };
+          public void onCreate(){
+          super.onCreate();
+          wm=(WindowManager)getSystemService(WINDOW_SERVICE);
+          NotificationManager nm=getSystemService(NotificationManager.class);
+          nm.createNotificationChannel(new NotificationChannel("m","MacroFlow",2));
+          Intent stop=new Intent(this,MacroService.class).setAction("stop");
+          PendingIntent pi=PendingIntent.getService(this,2,stop,PendingIntent.FLAG_IMMUTABLE);
+          startForeground(1,new Notification.Builder(this,"m").setSmallIcon(android.R.drawable.ic_media_play).setContentTitle("MacroFlow").setContentText("Нажми, чтобы остановить все кнопки").setOngoing(true).setContentIntent(pi).build());
+          try{
+          args=new Shizuku.UserServiceArgs(new ComponentName(this,Input.class)).daemon(false).processNameSuffix("input").version(1);
+          Shizuku.bindUserService(args,conn);
+          }catch(Exception e){stopSelf();}
+          }
+          public int onStartCommand(Intent i,int f,int id){
+          clear();
+          if(i==null||"stop".equals(i.getAction())||!Settings.canDrawOverlays(this)){
+          stopSelf();return START_NOT_STICKY;
+          }
+          try{
+          JSONArray a=new JSONArray(getSharedPreferences("data",0).getString("a","[]"));
+          for(int j=0;j<a.length();j++){
+          JSONObject o=a.getJSONObject(j);
+          if(o.optBoolean("on"))list.add(new Bubble(o,j));
+          }
+          }catch(Exception e){stopSelf();}
+          return START_NOT_STICKY;
+          }
+          void clear(){for(Bubble b:list)b.remove();list.clear();}
+          int dp(int v){return (int)(v*getResources().getDisplayMetrics().density);}
+          class Bubble{
+          JSONObject o;
+          TextView v;
+          WindowManager.LayoutParams p;
+          Thread thread;
+          volatile boolean run;
+          float x,y;int sx,sy,mode;
+          boolean moved;
+          Bubble(JSONObject data,int index){
+          o=data;mode=o.optInt("mode");
+          v=new TextView(MacroService.this);
+          v.setText(o.optString("label"));
+          v.setTextColor(-1);v.setGravity(17);
+          v.setAlpha(o.optInt("alpha",85)/100f);
+          int size=dp(o.optInt("size",60));
+          p=new WindowManager.LayoutParams(size,size,2038,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
+          p.gravity=Gravity.TOP|Gravity.LEFT;
+          SharedPreferences pos=getSharedPreferences("pos",0);
+          String id=o.optString("id");
+          p.x=pos.getInt(id+"x",dp(20));
+          p.y=pos.getInt(id+"y",dp(80+index*75));
+          paint();
+          v.setOnTouchListener((q,e)->{
+          int a=e.getActionMasked();
+          if(a==0){
+          x=e.getRawX();y=e.getRawY();sx=p.x;sy=p.y;moved=false;
+          if(mode==0)start();
+          }
+          if(a==2&&!o.optBoolean("lock")){
+          float dx=e.getRawX()-x,dy=e.getRawY()-y;
+          if(Math.abs(dx)>dp(8)||Math.abs(dy)>dp(8)){
+          moved=true;stop();
+          p.x=Math.max(0,sx+(int)dx);
+          p.y=Math.max(0,sy+(int)dy);
+          wm.updateViewLayout(v,p);
+          }}
+          if(a==1){
+          if(moved)pos.edit().putInt(id+"x",p.x).putInt(id+"y",p.y).apply();
+          else if(mode==1){if(run)stop();else start();}
+          else if(mode==2)start();
+          }
+          if((a==1||a==3)&&mode==0)stop();
+          return true;
+          });
+          wm.addView(v,p);
+          }
+          void paint(){
+          GradientDrawable g=new GradientDrawable();
+          g.setShape(1);
+          g.setColor(run?0xff16a34a:Color.parseColor(o.optString("color","#7C3AED")));
+          g.setStroke(dp(2),0xffc4afff);
+          v.setBackground(g);
+          }
+          void start(){
+          if(api==null){
+          Toast.makeText(MacroService.this,"Нет подключения Shizuku",0).show();return;}
+          if(thread!=null&&thread.isAlive())return;
+          run=true;paint();
+          thread=new Thread(()->{
+          try{
+          Thread.sleep(o.optInt("delay"));
+          long time=SystemClock.elapsedRealtime();
+          int count=0,r=o.optInt("repeat"),limit=o.optInt("timeout");
+          while(run){
+          for(String line:o.optString("act").split("\n")){
+          if(!run)return;
+          if(limit>0&&SystemClock.elapsedRealtime()-time>=limit*1000L)return;
+          String[] s=line.trim().split(" ");
+          if(s[0].equals("WAIT"))Thread.sleep(Math.min(60000,Integer.parseInt(s[1])));
+          else if(!api.perform(line.trim()))return;
+          }
+          count++;
+          if(mode==2||(r>0&&count>=r))break;
+          Thread.sleep(o.optInt("interval",150));
+          }
+          }catch(Exception e){}
+          finally{run=false;v.post(()->paint());}
+          });
+          thread.start();
+          }
+          void stop(){run=false;if(thread!=null)thread.interrupt();paint();}
+          void remove(){stop();try{wm.removeView(v);}catch(Exception e){}}
+          }
+          public void onDestroy(){
+          clear();
+          try{Shizuku.unbindUserService(args,conn,true);}catch(Exception e){}
+          super.onDestroy();
+          }
+          public IBinder onBind(Intent i){return null;}
+          }
+          ENDFILE
+          mkdir -p app/src/main/java/com/macroflow/app
+          cat > app/src/main/java/com/macroflow/app/Input.java <<'ENDFILE'
+          package com.macroflow.app;
+          import java.util.concurrent.TimeUnit;
+          public class Input extends IInput.Stub{
+          public Input(){}
+          public synchronized boolean perform(String line){
+          try{
+          if(!line.matches("(KEY \\d{1,3}|(TAP|MOUSE) \\d{1,5} \\d{1,5}|HOLD \\d{1,5} \\d{1,5} \\d{1,5})"))return false;
+          String[] s=line.split(" ");
+          String path="/system/bin/input";
+          ProcessBuilder b;
+          switch(s[0]){
+          case "KEY":
+          if(Integer.parseInt(s[1])>320)return false;
+          b=new ProcessBuilder(path,"keyevent",s[1]);break;
+          case "TAP":
+          b=new ProcessBuilder(path,"tap",s[1],s[2]);break;
+          case "MOUSE":
+          b=new ProcessBuilder(path,"mouse","tap",s[1],s[2]);break;
+          case "HOLD":
+          if(Integer.parseInt(s[3])>5000)return false;
+          b=new ProcessBuilder(path,"swipe",s[1],s[2],s[1],s[2],s[3]);break;
+          default:return false;
+          }
+          Process p=b.redirectErrorStream(true).start();
+          if(!p.waitFor(8,TimeUnit.SECONDS)){p.destroyForcibly();return false;}
+          return p.exitValue()==0;
+          }catch(Exception e){return false;}
+          }
+          public void destroy(){System.exit(0);}
+          }
+          ENDFILE
+      - name: Build APK
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Rename
+        run: cp app/build/outputs/apk/debug/app-debug.apk MacroFlow.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MacroFlow
+          path: MacroFlow.apk
