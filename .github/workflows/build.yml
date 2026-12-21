@@ -16,7 +16,9 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Install SDK
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
       - name: Generate project
         run: |
           cat > settings.gradle <<'ENDFILE'
